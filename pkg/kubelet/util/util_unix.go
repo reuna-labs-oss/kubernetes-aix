@@ -1,5 +1,5 @@
-//go:build freebsd || linux || darwin
-// +build freebsd linux darwin
+//go:build freebsd || linux || darwin || aix
+// +build freebsd linux darwin aix
 
 /*
 Copyright 2017 The Kubernetes Authors.
