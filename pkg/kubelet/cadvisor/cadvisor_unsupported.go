@@ -1,5 +1,5 @@
-//go:build !linux && !windows
-// +build !linux,!windows
+//go:build !linux && !windows && !aix
+// +build !linux,!windows,!aix
 
 /*
 Copyright 2015 The Kubernetes Authors.
