@@ -1001,6 +1001,11 @@ func NewMainKubelet(kubeCfg *kubeletconfiginternal.KubeletConfiguration,
 		killPodNow(klet.podWorkers, kubeDeps.Recorder), klet.imageManager, klet.containerGC, kubeDeps.Recorder, nodeRef, klet.clock, kubeCfg.LocalStorageCapacityIsolation)
 
 	klet.evictionManager = evictionManager
+	// Platform handlers run first, so a pod the platform cannot run at all is
+	// rejected for that reason rather than for a resource shortage.
+	for _, h := range platformPodAdmitHandlers() {
+		klet.admitHandlers.AddPodAdmitHandler(h)
+	}
 	klet.admitHandlers.AddPodAdmitHandler(evictionAdmitHandler)
 
 	// Safe, allowed sysctls can always be used as unsafe sysctls in the spec.
