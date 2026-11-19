@@ -1093,7 +1093,9 @@ func NewMainKubelet(ctx context.Context,
 		killPodNow(ctx, klet.podWorkers, kubeDeps.Recorder), klet.imageManager, klet.containerGC, kubeDeps.Recorder, nodeRef, klet.clock, kubeCfg.LocalStorageCapacityIsolation)
 
 	klet.evictionManager = evictionManager
-	handlers := []lifecycle.PodAdmitHandler{}
+	// Platform handlers run first, so a pod the platform cannot run at all is
+	// rejected for that reason rather than for a resource shortage.
+	handlers := platformPodAdmitHandlers()
 	handlers = append(handlers, evictionAdmitHandler)
 
 	if utilfeature.DefaultFeatureGate.Enabled(features.NodeDeclaredFeatures) {
