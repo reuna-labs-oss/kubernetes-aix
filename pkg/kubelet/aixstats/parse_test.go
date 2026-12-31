@@ -93,6 +93,11 @@ func TestParseWhoBoot(t *testing.T) {
 func TestBootIDFromTime(t *testing.T) {
 	boot := time.Date(2026, time.November, 4, 7, 12, 0, 0, time.UTC)
 	id := bootIDFromTime(boot)
+	// The AIX port of the machine-config-daemon checks the same time and ID. If
+	// they differ, it waits forever for this kubelet to report a reboot.
+	if want := "6b9cb01f-e58f-aae9-191c-b096e91491d6"; id != want {
+		t.Errorf("got boot ID %q, want %q", id, want)
+	}
 	if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`).MatchString(id) {
 		t.Errorf("boot ID %q is not UUID-shaped", id)
 	}
