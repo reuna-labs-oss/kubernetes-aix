@@ -1,7 +1,7 @@
-//go:build !windows
+//go:build !linux && !aix
 
 /*
-Copyright 2017 The Kubernetes Authors.
+Copyright 2027 The Kubernetes Authors.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -16,13 +16,26 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package util
+package cm
 
-import (
-	"os/exec"
+const (
+	MinShares = 0
+	MaxShares = 0
+
+	SharesPerCPU  = 0
+	MilliCPUToCPU = 0
+
+	QuotaPeriod      = 0
+	MinQuotaPeriod   = 0
+	MinMilliCPULimit = 0
 )
 
-// CopyDir copies the content of a folder
-func CopyDir(src string, dst string) ([]byte, error) {
-	return exec.Command("cp", "-r", src, dst).CombinedOutput()
+// MilliCPUToQuota converts milliCPU and period to CFS quota values.
+func MilliCPUToQuota(milliCPU, period int64) int64 {
+	return 0
+}
+
+// MilliCPUToShares converts the milliCPU to CFS shares.
+func MilliCPUToShares(milliCPU int64) uint64 {
+	return 0
 }

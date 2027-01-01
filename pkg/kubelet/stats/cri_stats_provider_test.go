@@ -357,6 +357,9 @@ func TestListPodStatsStrictlyFromCRI(t *testing.T) {
 		// TODO: remove skip once the failing test has been fixed.
 		t.Skip("Skip failing test on Windows.")
 	}
+	if runtime.GOOS == "aix" {
+		t.Skip("The container runtime has no pod sandbox stats on AIX.")
+	}
 	var (
 		imageFsMountpoint = "/test/mount/point"
 		unknownMountpoint = "/unknown/mount/point"

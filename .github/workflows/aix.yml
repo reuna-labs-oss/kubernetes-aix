@@ -1,0 +1,53 @@
+name: aix
+
+# Nothing upstream builds the kubelet for AIX, so check that here. There is no
+# AIX runner: the tests of the AIX code are compiled and linked, not run.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - "aix-port-*"
+      - "refresh-*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kubelet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: .go-version
+      - name: Find the packages with AIX code
+        run: |
+          {
+            git ls-files '*_aix.go' '*_aix_*.go'
+            git grep -lE '^//go:build .*aix|GOOS [!=]= "aix"' -- '*.go'
+          } | grep -v '^vendor/' | xargs -n1 dirname | sort -u | sed 's,^,./,' > "$RUNNER_TEMP/packages"
+          cat "$RUNNER_TEMP/packages"
+          test -s "$RUNNER_TEMP/packages"
+      - name: Build the kubelet
+        run: |
+          openshift-hack/build-aix-kubelet.sh
+          file _output/local/bin/aix/ppc64/kubelet
+      - name: Vet
+        run: GOOS=aix GOARCH=ppc64 xargs go vet < "$RUNNER_TEMP/packages"
+      - name: Compile the tests
+        run: GOOS=aix GOARCH=ppc64 xargs go test -c -o /dev/null < "$RUNNER_TEMP/packages"
+      - name: Run the tests of the code that AIX shares with Linux
+        run: |
+          go test ./pkg/kubelet/aixstats ./pkg/kubelet/pluginmanager/pluginwatcher ./pkg/kubelet/lifecycle \
+            ./pkg/volume ./pkg/volume/emptydir ./pkg/volume/util ./pkg/volume/util/subpath \
+            ./staging/src/k8s.io/cri-client/pkg/logs ./staging/src/k8s.io/mount-utils

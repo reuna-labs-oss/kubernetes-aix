@@ -25,9 +25,66 @@ package aixstats
 import (
 	"crypto/sha256"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
+
+// MemoryUsage is the memory use of the node in bytes.
+type MemoryUsage struct {
+	// Used is the memory that is not free. It includes the file cache.
+	Used uint64
+	// WorkingSet is Used without the part of the file cache that AIX gives back
+	// when a process needs the memory.
+	WorkingSet uint64
+	// Computational is the memory of processes and the kernel: Used without the
+	// file cache.
+	Computational uint64
+}
+
+// vmstatPageSize is the unit of the page counts of vmstat.
+const vmstatPageSize = 4096
+
+// parseVmstatMemory parses the output of `vmstat -v` in the C locale, which has
+// a value and its name on each line, for example
+//
+//	1048576 memory pages
+//	1008158 lruable pages
+//	 845272 free pages
+//	    3.0 minperm percentage
+//	  32493 file pages
+//
+// The available memory that follows from WorkingSet is about what
+// `svmon -G` prints as available.
+func parseVmstatMemory(out string) (MemoryUsage, error) {
+	values := map[string]float64{}
+	for _, line := range strings.Split(out, "\n") {
+		value, name, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if !ok {
+			continue
+		}
+		if v, err := strconv.ParseFloat(value, 64); err == nil {
+			values[strings.TrimSpace(name)] = v
+		}
+	}
+	for _, name := range []string{"memory pages", "lruable pages", "free pages", "file pages", "minperm percentage"} {
+		if _, ok := values[name]; !ok {
+			return MemoryUsage{}, fmt.Errorf("no %q in vmstat output %q", name, out)
+		}
+	}
+	used := values["memory pages"] - values["free pages"]
+	// AIX does not take pages from the file cache for processes when the cache
+	// is smaller than minperm.
+	reclaimable := max(values["file pages"]-values["minperm percentage"]/100*values["lruable pages"], 0)
+	if used < values["file pages"] {
+		return MemoryUsage{}, fmt.Errorf("inconsistent page counts in vmstat output %q", out)
+	}
+	return MemoryUsage{
+		Used:          uint64(used) * vmstatPageSize,
+		WorkingSet:    uint64(used-reclaimable) * vmstatPageSize,
+		Computational: uint64(used-values["file pages"]) * vmstatPageSize,
+	}, nil
+}
 
 // parseWhoBoot parses the output of `who -b` into the boot time.
 //

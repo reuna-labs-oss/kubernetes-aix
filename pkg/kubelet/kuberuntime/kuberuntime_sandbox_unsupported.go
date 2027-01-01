@@ -1,4 +1,4 @@
-//go:build !linux && !windows
+//go:build !linux && !windows && !aix
 
 /*
 Copyright 2021 The Kubernetes Authors.

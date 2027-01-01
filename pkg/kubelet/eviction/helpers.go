@@ -19,9 +19,11 @@ package eviction
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	v1 "k8s.io/api/core/v1"
@@ -857,7 +859,10 @@ func makeSignalObservations(logger klog.Logger, summary *statsapi.Summary) (sign
 	}
 
 	if allocatableContainer, err := getSysContainer(summary.Node.SystemContainers, statsapi.SystemContainerPods); err != nil {
-		logger.Error(err, "Eviction manager: failed to construct signal", "signal", evictionapi.SignalAllocatableMemoryAvailable)
+		// Aix never has this signal. thresholdsMet tells if a threshold needs it.
+		if runtime.GOOS != "aix" {
+			logger.Error(err, "Eviction manager: failed to construct signal", "signal", evictionapi.SignalAllocatableMemoryAvailable)
+		}
 	} else {
 		if memory := allocatableContainer.Memory; memory != nil && memory.AvailableBytes != nil && memory.WorkingSetBytes != nil {
 			result[evictionapi.SignalAllocatableMemoryAvailable] = signalObservation{
@@ -939,6 +944,20 @@ func getSysContainer(sysContainers []statsapi.ContainerStats, name string) (*sta
 	return nil, fmt.Errorf("system container %q not found in metrics", name)
 }
 
+// noObservationLogged holds the signals that logNoObservation has logged on aix.
+var noObservationLogged sync.Map
+
+// logNoObservation logs that the threshold for a signal cannot be checked. On
+// aix some signals are never available, so it logs each signal only once there.
+func logNoObservation(logger klog.Logger, signal evictionapi.Signal) {
+	if runtime.GOOS == "aix" {
+		if _, logged := noObservationLogged.LoadOrStore(signal, true); logged {
+			return
+		}
+	}
+	logger.Info("Eviction manager: no observation found for eviction signal", "signal", signal)
+}
+
 // thresholdsMet returns the set of thresholds that were met independent of grace period
 func thresholdsMet(logger klog.Logger, thresholds []evictionapi.Threshold, observations signalObservations, enforceMinReclaim bool) []evictionapi.Threshold {
 	results := []evictionapi.Threshold{}
@@ -946,7 +965,7 @@ func thresholdsMet(logger klog.Logger, thresholds []evictionapi.Threshold, obser
 		threshold := thresholds[i]
 		observed, found := observations[threshold.Signal]
 		if !found {
-			logger.Info("Eviction manager: no observation found for eviction signal", "signal", threshold.Signal)
+			logNoObservation(logger, threshold.Signal)
 			continue
 		}
 		// determine if we have met the specified threshold
@@ -1003,7 +1022,7 @@ func thresholdsUpdatedStats(logger klog.Logger, thresholds []evictionapi.Thresho
 		threshold := thresholds[i]
 		observed, found := observations[threshold.Signal]
 		if !found {
-			logger.Info("Eviction manager: no observation found for eviction signal", "signal", threshold.Signal)
+			logNoObservation(logger, threshold.Signal)
 			continue
 		}
 		last, found := lastObservations[threshold.Signal]

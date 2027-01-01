@@ -53,7 +53,7 @@ type ExecArgs struct {
 }
 
 func TestSafeFormatAndMount(t *testing.T) {
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" || runtime.GOOS == "aix" {
 		t.Skipf("not supported on GOOS=%s", runtime.GOOS)
 	}
 	tests := []struct {
