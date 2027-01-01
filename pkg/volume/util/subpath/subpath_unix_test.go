@@ -1,5 +1,5 @@
-//go:build linux
-// +build linux
+//go:build linux || aix
+// +build linux aix
 
 /*
 Copyright 2014 The Kubernetes Authors.
@@ -26,10 +26,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"syscall"
 	"testing"
 
+	"golang.org/x/sys/unix"
 	"k8s.io/klog/v2"
 	"k8s.io/mount-utils"
 )
@@ -861,7 +863,7 @@ func TestBindSubPath(t *testing.T) {
 				}
 
 				testFifo := filepath.Join(volpath, "mount_test.fifo")
-				err := syscall.Mkfifo(testFifo, 0)
+				err := unix.Mkfifo(testFifo, 0)
 				return mounts, volpath, testFifo, err
 			},
 			expectError: false,
@@ -869,6 +871,11 @@ func TestBindSubPath(t *testing.T) {
 	}
 
 	for _, test := range tests {
+		if runtime.GOOS == "aix" && !test.expectError {
+			// bindMountFD checks what was mounted on aix, so a fake mounter does
+			// not do. See TestBindMountFD.
+			continue
+		}
 		klog.V(4).Infof("test %q", test.name)
 		base, err := ioutil.TempDir("", "bind-subpath-"+test.name+"-")
 		if err != nil {
@@ -1217,6 +1224,10 @@ func TestSafeOpen(t *testing.T) {
 	}
 
 	for _, test := range tests {
+		if runtime.GOOS == "aix" && test.name == "mount-unix-socket" {
+			// Without O_PATH a socket cannot be opened: a subPath must not be one.
+			continue
+		}
 		klog.V(4).Infof("test %q", test.name)
 		base, err := ioutil.TempDir("", "safe-open-"+test.name+"-")
 		if err != nil {
@@ -1354,7 +1365,7 @@ func TestFindExistingPrefix(t *testing.T) {
 			"with-fifo-in-middle",
 			func(base string) error {
 				testFifo := filepath.Join(base, "mount_test.fifo")
-				return syscall.Mkfifo(testFifo, 0)
+				return unix.Mkfifo(testFifo, 0)
 			},
 			"mount_test.fifo/directory",
 			"",

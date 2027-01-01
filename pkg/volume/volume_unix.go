@@ -1,5 +1,5 @@
-//go:build linux
-// +build linux
+//go:build linux || aix
+// +build linux aix
 
 /*
 Copyright 2016 The Kubernetes Authors.
