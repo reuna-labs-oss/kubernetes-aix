@@ -19,8 +19,6 @@ limitations under the License.
 package kuberuntime
 
 import (
-	"time"
-
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	utilfeature "k8s.io/apiserver/pkg/util/feature"
@@ -59,16 +57,6 @@ func (m *kubeGenericRuntimeManager) applyPlatformSpecificContainerConfig(config 
 	return nil
 }
 
-const (
-	// The meaning of CPU shares, quota and period in the CRI, which is that of
-	// Linux. See helpers_linux.go in this package and in package cm.
-	aixSharesPerCPU   = 1024
-	aixMinShares      = 2
-	aixMaxShares      = 262144
-	aixCPUQuotaPeriod = 100 * time.Millisecond
-	aixMinCPUQuota    = 1000 // microseconds
-)
-
 // calculateAIXContainerResources returns the resources of a container. As on
 // Linux, a container without a limit of its own gets the limit of its pod.
 // There is no OOM score, swap limit or huge page limit on AIX.
@@ -94,20 +82,16 @@ func (m *kubeGenericRuntimeManager) calculateAIXContainerResources(pod *v1.Pod, 
 // calculateAIXResources converts a CPU request and limits to CRI resources. A
 // zero limit means no limit: the runtime gets no quota or memory limit then.
 func (m *kubeGenericRuntimeManager) calculateAIXResources(cpuRequest, cpuLimit, memoryLimit *resource.Quantity) *runtimeapi.LinuxContainerResources {
-	shares := cpuRequest.MilliValue() * aixSharesPerCPU / 1000
 	resources := &runtimeapi.LinuxContainerResources{
-		CpuShares:          min(max(shares, aixMinShares), aixMaxShares),
+		CpuShares:          int64(cm.MilliCPUToShares(cpuRequest.MilliValue())),
 		MemoryLimitInBytes: memoryLimit.Value(),
 	}
 	if m.cpuCFSQuota {
-		period := aixCPUQuotaPeriod
+		resources.CpuPeriod = cm.QuotaPeriod
 		if utilfeature.DefaultFeatureGate.Enabled(kubefeatures.CPUCFSQuotaPeriod) {
-			period = m.cpuCFSQuotaPeriod.Duration
+			resources.CpuPeriod = m.cpuCFSQuotaPeriod.Microseconds()
 		}
-		resources.CpuPeriod = period.Microseconds()
-		if !cpuLimit.IsZero() {
-			resources.CpuQuota = max(cpuLimit.MilliValue()*resources.CpuPeriod/1000, aixMinCPUQuota)
-		}
+		resources.CpuQuota = cm.MilliCPUToQuota(cpuLimit.MilliValue(), resources.CpuPeriod)
 	}
 	return resources
 }
@@ -160,11 +144,36 @@ func (m *kubeGenericRuntimeManager) generateUpdatePodSandboxResourcesRequest(san
 }
 
 func toKubeContainerResources(statusResources *runtimeapi.ContainerResources) *kubecontainer.ContainerResources {
-	return nil
+	status := statusResources.GetLinux()
+	resources := &kubecontainer.ContainerResources{}
+	if milliCPU := cm.QuotaToMilliCPU(status.GetCpuQuota(), status.GetCpuPeriod()); milliCPU > 0 {
+		resources.CPULimit = resource.NewMilliQuantity(milliCPU, resource.DecimalSI)
+	}
+	if milliCPU := cm.SharesToMilliCPU(status.GetCpuShares()); milliCPU > 0 {
+		resources.CPURequest = resource.NewMilliQuantity(milliCPU, resource.DecimalSI)
+	}
+	if limit := status.GetMemoryLimitInBytes(); limit > 0 {
+		resources.MemoryLimit = resource.NewQuantity(limit, resource.BinarySI)
+	}
+	if *resources == (kubecontainer.ContainerResources{}) {
+		return nil
+	}
+	return resources
 }
 
 func toKubeContainerUser(statusUser *runtimeapi.ContainerUser) *kubecontainer.ContainerUser {
-	return nil
+	if statusUser == nil {
+		return nil
+	}
+	user := &kubecontainer.ContainerUser{}
+	if status := statusUser.GetLinux(); status != nil {
+		user.Linux = &kubecontainer.LinuxContainerUser{
+			UID:                status.GetUid(),
+			GID:                status.GetGid(),
+			SupplementalGroups: status.GetSupplementalGroups(),
+		}
+	}
+	return user
 }
 
 func (m *kubeGenericRuntimeManager) GetContainerSwapBehavior(pod *v1.Pod, container *v1.Container) types.SwapBehavior {
