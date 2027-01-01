@@ -306,8 +306,8 @@ func TestUpdatePodFromAllocation(t *testing.T) {
 }
 
 func TestRetryPendingResizes(t *testing.T) {
-	if goruntime.GOOS == "windows" {
-		t.Skip("InPlacePodVerticalScaling is not currently supported for Windows")
+	if goruntime.GOOS != "linux" {
+		t.Skip("in-place resize is only supported on Linux")
 	}
 	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.InPlacePodVerticalScaling, true)
 	containerRestartPolicyAlways := v1.ContainerRestartPolicyAlways
@@ -872,8 +872,8 @@ func TestRetryPendingResizes(t *testing.T) {
 }
 
 func TestRetryPendingResizesGuanteedQOSPods(t *testing.T) {
-	if goruntime.GOOS == "windows" {
-		t.Skip("InPlacePodVerticalScaling is not currently supported for Windows")
+	if goruntime.GOOS != "linux" {
+		t.Skip("in-place resize is only supported on Linux")
 	}
 	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.InPlacePodVerticalScaling, true)
 
@@ -1120,8 +1120,8 @@ func TestRetryPendingResizesGuanteedQOSPods(t *testing.T) {
 }
 
 func TestRetryPendingResizesWithSwap(t *testing.T) {
-	if goruntime.GOOS == "windows" {
-		t.Skip("InPlacePodVerticalScaling is not currently supported for Windows")
+	if goruntime.GOOS != "linux" {
+		t.Skip("in-place resize is only supported on Linux")
 	}
 	metrics.Register()
 	metrics.PodInfeasibleResizes.Reset()
@@ -1294,8 +1294,8 @@ func TestRetryPendingResizesWithSwap(t *testing.T) {
 }
 
 func TestRetryPendingResizesMultipleConditions(t *testing.T) {
-	if goruntime.GOOS == "windows" {
-		t.Skip("InPlacePodVerticalScaling is not currently supported for Windows")
+	if goruntime.GOOS != "linux" {
+		t.Skip("in-place resize is only supported on Linux")
 	}
 	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.InPlacePodVerticalScaling, true)
 
@@ -2312,8 +2312,8 @@ func TestSortPendingResizes(t *testing.T) {
 }
 
 func TestRecordPodDeferredAcceptedResizes(t *testing.T) {
-	if goruntime.GOOS == "windows" {
-		t.Skip("InPlacePodVerticalScaling is not currently supported for Windows")
+	if goruntime.GOOS != "linux" {
+		t.Skip("in-place resize is only supported on Linux")
 	}
 
 	metrics.Register()
@@ -2491,6 +2491,9 @@ func setContainerStatus(podStatus *kubecontainer.PodStatus, c *v1.Container, idx
 // TestNonAllocatedPodsExcludedFromCapacity_Resize verifies that a pending pod
 // without an allocation does not block resize of an already-running pod.
 func TestNonAllocatedPodsExcludedFromCapacity_Resize(t *testing.T) {
+	if goruntime.GOOS != "linux" {
+		t.Skip("in-place resize is only supported on Linux")
+	}
 	allocationManager, runningPod, pendingPod := setupNonAllocatedCapacityTest(t)
 
 	cpu1500m := resource.MustParse("1500m")

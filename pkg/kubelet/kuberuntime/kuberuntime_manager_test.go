@@ -2077,8 +2077,8 @@ func TestComputePodActionsWithInitContainers(t *testing.T) {
 		},
 	} {
 		t.Run(desc, func(t *testing.T) {
-			if test.skipWindows && goruntime.GOOS == "windows" {
-				t.Skip("Skipping test since Windows does not support resize")
+			if test.skipWindows && goruntime.GOOS != "linux" {
+				t.Skip("in-place resize is only supported on Linux")
 			}
 			tCtx := ktesting.Init(t)
 
@@ -2939,8 +2939,8 @@ func makeBasePodAndStatusWithInitAndEphemeralContainers() (*v1.Pod, *kubecontain
 }
 
 func TestComputePodActionsForPodResize(t *testing.T) {
-	if goruntime.GOOS == "windows" {
-		t.Skip("InPlacePodVerticalScaling is currently not supported on Windows")
+	if goruntime.GOOS != "linux" {
+		t.Skip("in-place resize is only supported on Linux")
 	}
 	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.InPlacePodVerticalScaling, true)
 
@@ -4025,6 +4025,9 @@ func TestComputePodResizeActionForOOMKilledSidecarContainer(t *testing.T) {
 }
 
 func TestUpdatePodContainerResources(t *testing.T) {
+	if goruntime.GOOS == "aix" {
+		t.Skip("AIX refuses updates, see TestUpdateResourcesAIX")
+	}
 	tCtx := ktesting.Init(t)
 	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.InPlacePodVerticalScaling, true)
 	fakeRuntime, _, m, err := createTestRuntimeManager(tCtx)
