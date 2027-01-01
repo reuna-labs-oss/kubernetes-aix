@@ -20,19 +20,20 @@ package hostutil
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
 
+	"k8s.io/klog/v2"
 	"k8s.io/mount-utils"
 	utilpath "k8s.io/utils/path"
 )
 
 // HostUtil implements HostUtils on AIX.
 //
-// Path and ownership queries use the same portable code as Linux. Queries
-// that need the mount table or device usage are not implemented yet, because
-// mount-utils has no AIX mounter.
+// Path, ownership and mount table queries do the same as on Linux. Nothing
+// tells yet whether a device is in use.
 type HostUtil struct{}
 
 // NewHostUtil returns a struct that implements HostUtils on AIX.
@@ -54,14 +55,29 @@ func (hu *HostUtil) PathIsDevice(pathname string) (bool, error) {
 	return isDevice, err
 }
 
-// GetDeviceNameFromMount is not implemented on AIX yet, because it needs the
-// mount table.
+// GetDeviceNameFromMount finds the mount under pluginMountDir that shows the
+// same directory as mountPath and returns its path relative to pluginMountDir,
+// or the base name of mountPath if there is none.
 func (hu *HostUtil) GetDeviceNameFromMount(mounter mount.Interface, mountPath, pluginMountDir string) (string, error) {
 	return getDeviceNameFromMount(mounter, mountPath, pluginMountDir)
 }
 
 func getDeviceNameFromMount(mounter mount.Interface, mountPath, pluginMountDir string) (string, error) {
-	return "", errUnsupported
+	refs, err := mounter.GetMountRefs(mountPath)
+	if err != nil {
+		klog.V(4).Infof("GetMountRefs failed for mount path %q: %v", mountPath, err)
+		return "", err
+	}
+	if len(refs) == 0 {
+		klog.V(4).Infof("Directory %s is not mounted", mountPath)
+		return "", fmt.Errorf("directory %s is not mounted", mountPath)
+	}
+	for _, ref := range refs {
+		if mount.PathWithinBase(ref, pluginMountDir) {
+			return filepath.Rel(pluginMountDir, ref)
+		}
+	}
+	return filepath.Base(mountPath), nil
 }
 
 // MakeRShared is a no-op on AIX. AIX has no mount propagation (shared

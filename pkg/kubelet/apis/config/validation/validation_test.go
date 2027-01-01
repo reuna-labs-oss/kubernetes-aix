@@ -600,6 +600,7 @@ func TestValidateKubeletConfiguration(t *testing.T) {
 			name: "invalid GracefulNodeShutdownBasedOnPodPriority",
 			configure: func(conf *kubeletconfig.KubeletConfiguration) *kubeletconfig.KubeletConfiguration {
 				conf.FeatureGates = map[string]bool{"GracefulNodeShutdownBasedOnPodPriority": true}
+				conf.ShutdownGracePeriod = metav1.Duration{Duration: 30 * time.Second}
 				conf.ShutdownGracePeriodByPodPriority = []kubeletconfig.ShutdownGracePeriodByPodPriority{{
 					Priority:                   0,
 					ShutdownGracePeriodSeconds: 0,

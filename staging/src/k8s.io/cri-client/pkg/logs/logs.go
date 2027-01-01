@@ -27,6 +27,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -331,6 +332,7 @@ func ReadLogs(ctx context.Context, logger *klog.Logger, path, containerID string
 	msg := &logMessage{}
 	baseName := filepath.Base(path)
 	dir := filepath.Dir(path)
+	rotated := false
 	for {
 		if stop || (limitedMode && limitedNum == 0) {
 			internal.Log(logger, 2, "Finished parsing log file", "path", path)
@@ -340,6 +342,48 @@ func ReadLogs(ctx context.Context, logger *klog.Logger, path, containerID string
 		if err != nil {
 			if err != io.EOF { // This is an real error
 				return fmt.Errorf("failed to read log file %q: %v", path, err)
+			}
+			if opts.follow && pollLogs {
+				// Reset seek so that if this is an incomplete line,
+				// it will be read again.
+				if _, err := f.Seek(-int64(len(l)), io.SeekCurrent); err != nil {
+					return fmt.Errorf("failed to reset seek in log file %q: %v", path, err)
+				}
+				if rotated {
+					// This was the rest of the old file.
+					newF, err := openFileShareDelete(path)
+					if err != nil {
+						return fmt.Errorf("failed to open log file %q: %v", path, err)
+					}
+					defer newF.Close()
+					f.Close()
+					f = newF
+					r = bufio.NewReader(f)
+					rotated = false
+					continue
+				}
+				if rotated, err = isLogRotated(path, f); err != nil {
+					return err
+				}
+				if rotated {
+					// Read what was written to the old file since it was read last.
+					continue
+				}
+				// The container is not running, we got to the end of the log.
+				if !found {
+					return nil
+				}
+				if found, err = isContainerRunning(ctx, logger, containerID, runtimeService); err != nil {
+					return err
+				}
+				if found {
+					select {
+					case <-ctx.Done():
+						return fmt.Errorf("context cancelled")
+					case <-time.After(logPollPeriod):
+					}
+				}
+				continue
 			}
 			if opts.follow {
 				// The container is not running, we got to the end of the log.
@@ -450,6 +494,30 @@ func isContainerRunning(ctx context.Context, logger *klog.Logger, id string, r i
 		return false, nil
 	}
 	return true, nil
+}
+
+// pollLogs makes ReadLogs look for new logs itself on aix, which fsnotify does
+// not support. It is a variable for tests.
+var pollLogs = runtime.GOOS == "aix"
+
+// logPollPeriod is the time between two looks at a log file with pollLogs.
+var logPollPeriod = 200 * time.Millisecond
+
+// isLogRotated tells if there is another file than f at path. There is none
+// while the log is being rotated.
+func isLogRotated(path string, f *os.File) (bool, error) {
+	current, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("failed to check log file %q: %v", path, err)
+	}
+	opened, err := f.Stat()
+	if err != nil {
+		return false, fmt.Errorf("failed to check open log file %q: %v", path, err)
+	}
+	return !os.SameFile(current, opened), nil
 }
 
 // waitLogs wait for the next log write. It returns two booleans and an error. The first boolean

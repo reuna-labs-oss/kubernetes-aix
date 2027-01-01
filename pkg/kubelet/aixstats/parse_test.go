@@ -18,9 +18,63 @@ package aixstats
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestParseVmstatMemory(t *testing.T) {
+	// From AIX 7.2, where svmon -G showed 3385296 KB available.
+	const out = `              1048576 memory pages
+              1008158 lruable pages
+               845272 free pages
+                    1 memory pools
+               156531 pinned pages
+                 90.0 maxpin percentage
+                  3.0 minperm percentage
+                 90.0 maxperm percentage
+                  3.2 numperm percentage
+                32493 file pages
+                  0.0 compressed percentage
+                    0 compressed pages
+                  3.2 numclient percentage
+                 90.0 maxclient percentage
+                32493 client pages
+                    0 remote pageouts scheduled
+                 16.3 percentage of memory used for computational pages
+`
+	tests := []struct {
+		name    string
+		out     string
+		want    MemoryUsage
+		wantErr bool
+	}{
+		{
+			name: "small file cache",
+			out:  out,
+			want: MemoryUsage{Used: 203304 * 4096, WorkingSet: 201055 * 4096, Computational: 170811 * 4096},
+		},
+		{
+			name: "file cache below minperm",
+			out:  strings.Replace(out, "32493 file pages", "10000 file pages", 1),
+			want: MemoryUsage{Used: 203304 * 4096, WorkingSet: 203304 * 4096, Computational: 193304 * 4096},
+		},
+		{name: "a line is missing", out: strings.Replace(out, "free pages", "x", 1), wantErr: true},
+		{name: "more file pages than used pages", out: strings.Replace(out, "32493 file pages", "999999 file pages", 1), wantErr: true},
+		{name: "empty", wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseVmstatMemory(tc.out)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("error is %v, want an error: %v", err, tc.wantErr)
+			}
+			if got != tc.want {
+				t.Errorf("got %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestParseWhoBoot(t *testing.T) {
 	now := time.Date(2026, time.November, 4, 9, 0, 0, 0, time.UTC)
@@ -93,6 +147,11 @@ func TestParseWhoBoot(t *testing.T) {
 func TestBootIDFromTime(t *testing.T) {
 	boot := time.Date(2026, time.November, 4, 7, 12, 0, 0, time.UTC)
 	id := bootIDFromTime(boot)
+	// The AIX port of the machine-config-daemon checks the same time and ID. If
+	// they differ, it waits forever for this kubelet to report a reboot.
+	if want := "6b9cb01f-e58f-aae9-191c-b096e91491d6"; id != want {
+		t.Errorf("got boot ID %q, want %q", id, want)
+	}
 	if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`).MatchString(id) {
 		t.Errorf("boot ID %q is not UUID-shaped", id)
 	}

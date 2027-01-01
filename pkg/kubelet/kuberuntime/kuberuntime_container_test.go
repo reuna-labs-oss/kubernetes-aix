@@ -935,6 +935,9 @@ func TestKillContainerGracePeriod(t *testing.T) {
 
 // TestUpdateContainerResources tests updating a container in a Pod.
 func TestUpdateContainerResources(t *testing.T) {
+	if goruntime.GOOS == "aix" {
+		t.Skip("AIX refuses updates, see TestUpdateResourcesAIX")
+	}
 	fakeRuntime, _, m, errCreate := createTestRuntimeManager()
 	require.NoError(t, errCreate)
 	pod := &v1.Pod{
