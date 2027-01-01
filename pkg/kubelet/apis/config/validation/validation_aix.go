@@ -23,6 +23,7 @@ import (
 	"fmt"
 
 	kubeletconfig "k8s.io/kubernetes/pkg/kubelet/apis/config"
+	kubetypes "k8s.io/kubernetes/pkg/kubelet/types"
 )
 
 // validateKubeletOSConfiguration validates os specific kubelet configuration and returns an error if it is invalid.
@@ -42,6 +43,13 @@ func validateKubeletOSConfiguration(kc *kubeletconfig.KubeletConfiguration) erro
 
 	if kc.KernelMemcgNotification {
 		return fmt.Errorf("invalid configuration: kernelMemcgNotification is not supported on aix")
+	}
+
+	// "pods" is the default on every platform.
+	for _, enforcement := range kc.EnforceNodeAllocatable {
+		if enforcement != kubetypes.NodeAllocatableEnforcementKey && enforcement != kubetypes.NodeAllocatableNoneKey {
+			return fmt.Errorf("invalid configuration: %q in enforceNodeAllocatable is not supported on aix", enforcement)
+		}
 	}
 
 	// There are no cgroups to pin CPUs or memory with.
