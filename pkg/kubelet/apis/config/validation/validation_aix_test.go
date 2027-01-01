@@ -30,8 +30,9 @@ import (
 )
 
 func init() {
-	// A configuration that is valid on aix has no graceful node shutdown and no
-	// topology manager.
+	// A configuration that is valid on aix has no graceful node shutdown, no
+	// topology manager and no limits for the system.
+	successConfig.EnforceNodeAllocatable = []string{"pods"}
 	successConfig.ShutdownGracePeriod = metav1.Duration{}
 	successConfig.ShutdownGracePeriodCriticalPods = metav1.Duration{}
 	successConfig.TopologyManagerPolicy = kubeletconfig.NoneTopologyManagerPolicy
@@ -44,6 +45,10 @@ func TestValidateKubeletConfigurationAIX(t *testing.T) {
 		"shutdownGracePeriodCriticalPods": func(kc *kubeletconfig.KubeletConfiguration) { kc.ShutdownGracePeriodCriticalPods = minute },
 		"shutdownGracePeriodByPodPriority": func(kc *kubeletconfig.KubeletConfiguration) {
 			kc.ShutdownGracePeriodByPodPriority = []kubeletconfig.ShutdownGracePeriodByPodPriority{{ShutdownGracePeriodSeconds: 10}}
+		},
+		"enforceNodeAllocatable": func(kc *kubeletconfig.KubeletConfiguration) {
+			kc.EnforceNodeAllocatable = []string{"pods", "kube-reserved"}
+			kc.KubeReservedCgroup = "/kube"
 		},
 		"cpuManagerPolicy":        func(kc *kubeletconfig.KubeletConfiguration) { kc.CPUManagerPolicy = "static" },
 		"memoryManagerPolicy":     func(kc *kubeletconfig.KubeletConfiguration) { kc.MemoryManagerPolicy = "Static" },
