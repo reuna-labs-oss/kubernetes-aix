@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || aix
 
 /*
 Copyright 2024 The Kubernetes Authors.

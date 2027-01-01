@@ -20,6 +20,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
 
 	"k8s.io/kubernetes/pkg/features"
 	"k8s.io/kubernetes/pkg/kubelet/util/swap"
@@ -320,6 +323,9 @@ func (ed *emptyDir) setupTmpfs(dir string) error {
 	if ed.mounter == nil {
 		return fmt.Errorf("memory storage requested, but mounter is nil")
 	}
+	if runtime.GOOS == "aix" {
+		return ed.setupWithoutTmpfs(dir)
+	}
 	if err := ed.setupDir(dir); err != nil {
 		return err
 	}
@@ -338,6 +344,23 @@ func (ed *emptyDir) setupTmpfs(dir string) error {
 
 	klog.V(3).Infof("pod %v: mounting tmpfs for volume %v", ed.pod.UID, ed.volName)
 	return ed.mounter.MountSensitiveWithoutSystemd("tmpfs", dir, "tmpfs", options, nil)
+}
+
+var warnNoTmpfs sync.Once
+
+// setupWithoutTmpfs replaces setupTmpfs on AIX, which has no tmpfs. The volumes
+// that wrap an emptyDir of medium Memory (secret, projected, downwardAPI) are
+// stored on disk, as on Windows. A pod that asks for memory itself gets an
+// error, because it may depend on the speed, the secrecy or the size limit.
+func (ed *emptyDir) setupWithoutTmpfs(dir string) error {
+	// See NewWrapperMounter. The name of a pod's volume cannot have an underscore.
+	if !strings.HasPrefix(ed.volName, "wrapped_") {
+		return fmt.Errorf("emptyDir volume %q: medium %q is not supported on AIX, which has no tmpfs", ed.volName, ed.medium)
+	}
+	warnNoTmpfs.Do(func() {
+		klog.InfoS("AIX has no tmpfs: secret, projected and downwardAPI volumes are stored on disk in the kubelet root directory")
+	})
+	return ed.setupDir(dir)
 }
 
 // setupHugepages creates a hugepage mount at the specified directory.

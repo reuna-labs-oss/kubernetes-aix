@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || aix
 
 /*
 Copyright 2014 The Kubernetes Authors.
@@ -39,7 +39,7 @@ const (
 	// syscall.Openat flags used to traverse directories not following symlinks
 	nofollowFlags = unix.O_RDONLY | unix.O_NOFOLLOW
 	// flags for getting file descriptor without following the symlink
-	openFDFlags = unix.O_NOFOLLOW | unix.O_PATH
+	openFDFlags = unix.O_NOFOLLOW | openPathFlags
 )
 
 type subpath struct {
@@ -180,10 +180,9 @@ func getSubpathBindTarget(subpath Subpath) string {
 }
 
 func doBindSubPath(mounter mount.Interface, subpath Subpath) (hostPath string, err error) {
-	// Linux, kubelet runs on the host:
+	// Kubelet runs on the host:
 	// - safely open the subpath
-	// - bind-mount /proc/<pid of kubelet>/fd/<fd> to subpath target
-	// User can't change /proc/<pid of kubelet>/fd/<fd> to point to a bad place.
+	// - bind-mount what was opened to subpath target, see bindMountFD
 
 	// Evaluate all symlinks here once for all subsequent functions.
 	newVolumePath, err := filepath.EvalSymlinks(subpath.VolumePath)
@@ -223,14 +222,8 @@ func doBindSubPath(mounter mount.Interface, subpath Subpath) (hostPath string, e
 		}
 	}()
 
-	kubeletPid := os.Getpid()
-	mountSource := fmt.Sprintf("/proc/%d/fd/%v", kubeletPid, fd)
-
 	// Do the bind mount
-	options := []string{"bind"}
-	mountFlags := []string{"--no-canonicalize"}
-	klog.V(5).Infof("bind mounting %q at %q", mountSource, bindPathTarget)
-	if err = mounter.MountSensitiveWithoutSystemdWithMountFlags(mountSource, bindPathTarget, "" /*fstype*/, options, nil /* sensitiveOptions */, mountFlags); err != nil {
+	if err = bindMountFD(mounter, fd, subpath.Path, bindPathTarget); err != nil {
 		return "", fmt.Errorf("error mounting %s: %s", subpath.Path, err)
 	}
 	success = true
@@ -434,12 +427,12 @@ func doSafeMakeDir(pathname string, base string, perm os.FileMode) error {
 	for _, dir := range toCreate {
 		currentPath = filepath.Join(currentPath, dir)
 		klog.V(4).Infof("Creating %s", dir)
-		err = syscall.Mkdirat(parentFD, currentPath, uint32(perm))
+		err = unix.Mkdirat(parentFD, currentPath, uint32(perm))
 		if err != nil {
 			return fmt.Errorf("cannot create directory %s: %s", currentPath, err)
 		}
 		// Dive into the created directory
-		childFD, err = syscall.Openat(parentFD, dir, nofollowFlags|unix.O_CLOEXEC, 0)
+		childFD, err = unix.Openat(parentFD, dir, nofollowFlags|unix.O_CLOEXEC, 0)
 		if err != nil {
 			return fmt.Errorf("cannot open %s: %s", currentPath, err)
 		}
@@ -505,9 +498,9 @@ func findExistingPrefix(base, pathname string) (string, []string, error) {
 		}
 	}()
 	for i, dir := range dirs {
-		// Using O_PATH here will prevent hangs in case user replaces directory with
+		// Using openPathFlags here will prevent hangs in case user replaces directory with
 		// fifo
-		childFD, err := syscall.Openat(fd, dir, unix.O_PATH|unix.O_CLOEXEC, 0)
+		childFD, err := unix.Openat(fd, dir, openPathFlags|unix.O_CLOEXEC, 0)
 		if err != nil {
 			if os.IsNotExist(err) {
 				return currentPath, dirs[i:], nil
@@ -577,7 +570,7 @@ func doSafeOpen(pathname string, base string) (int, error) {
 		unix.Fstatat(parentFD, seg+"/", &deviceStat, unix.AT_SYMLINK_NOFOLLOW)
 
 		klog.V(5).Infof("Opening path %s", currentPath)
-		childFD, err = syscall.Openat(parentFD, seg, openFDFlags|unix.O_CLOEXEC, 0)
+		childFD, err = unix.Openat(parentFD, seg, openFDFlags|unix.O_CLOEXEC, 0)
 		if err != nil {
 			return -1, fmt.Errorf("cannot open %s: %s", currentPath, err)
 		}
