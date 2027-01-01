@@ -1,3 +1,5 @@
+> **This is a fork: the kubelet for AIX**, for OpenShift 4.20 (branch [`aix-port-4.20`](https://github.com/reuna-labs-oss/kubernetes-aix/tree/aix-port-4.20)) and 5.0 (branch [`aix-port-5.0-secctx`](https://github.com/reuna-labs-oss/kubernetes-aix/tree/aix-port-5.0-secctx)). It is part of [AIXShift](https://github.com/reuna-labs-oss/aixshift), which has binaries and says what works. Build it with `openshift-hack/build-aix-kubelet.sh`. The rest of this page is the original README.
+
 # Kubernetes (K8s)
 
 [![CII Best Practices](https://bestpractices.coreinfrastructure.org/projects/569/badge)](https://bestpractices.coreinfrastructure.org/projects/569) [![Go Report Card](https://goreportcard.com/badge/github.com/kubernetes/kubernetes)](https://goreportcard.com/report/github.com/kubernetes/kubernetes) ![GitHub release (latest SemVer)](https://img.shields.io/github/v/release/kubernetes/kubernetes?sort=semver)
