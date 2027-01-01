@@ -30,9 +30,11 @@ import (
 )
 
 func init() {
-	// A configuration that is valid on aix has no graceful node shutdown.
+	// A configuration that is valid on aix has no graceful node shutdown and no
+	// topology manager.
 	successConfig.ShutdownGracePeriod = metav1.Duration{}
 	successConfig.ShutdownGracePeriodCriticalPods = metav1.Duration{}
+	successConfig.TopologyManagerPolicy = kubeletconfig.NoneTopologyManagerPolicy
 }
 
 func TestValidateKubeletConfigurationAIX(t *testing.T) {
@@ -43,6 +45,9 @@ func TestValidateKubeletConfigurationAIX(t *testing.T) {
 		"shutdownGracePeriodByPodPriority": func(kc *kubeletconfig.KubeletConfiguration) {
 			kc.ShutdownGracePeriodByPodPriority = []kubeletconfig.ShutdownGracePeriodByPodPriority{{ShutdownGracePeriodSeconds: 10}}
 		},
+		"cpuManagerPolicy":        func(kc *kubeletconfig.KubeletConfiguration) { kc.CPUManagerPolicy = "static" },
+		"memoryManagerPolicy":     func(kc *kubeletconfig.KubeletConfiguration) { kc.MemoryManagerPolicy = "Static" },
+		"topologyManagerPolicy":   func(kc *kubeletconfig.KubeletConfiguration) { kc.TopologyManagerPolicy = "restricted" },
 		"kernelMemcgNotification": func(kc *kubeletconfig.KubeletConfiguration) { kc.KernelMemcgNotification = true },
 	} {
 		kc := successConfig.DeepCopy()
