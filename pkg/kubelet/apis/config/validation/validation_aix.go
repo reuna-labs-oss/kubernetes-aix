@@ -44,5 +44,16 @@ func validateKubeletOSConfiguration(kc *kubeletconfig.KubeletConfiguration) erro
 		return fmt.Errorf("invalid configuration: kernelMemcgNotification is not supported on aix")
 	}
 
+	// There are no cgroups to pin CPUs or memory with.
+	for _, policy := range []struct{ name, value, none string }{
+		{"cpuManagerPolicy", kc.CPUManagerPolicy, "none"},
+		{"memoryManagerPolicy", kc.MemoryManagerPolicy, "None"},
+		{"topologyManagerPolicy", kc.TopologyManagerPolicy, kubeletconfig.NoneTopologyManagerPolicy},
+	} {
+		if policy.value != "" && policy.value != policy.none {
+			return fmt.Errorf("invalid configuration: %s %q is not supported on aix, only %q", policy.name, policy.value, policy.none)
+		}
+	}
+
 	return nil
 }
