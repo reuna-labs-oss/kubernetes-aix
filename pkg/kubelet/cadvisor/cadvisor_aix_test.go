@@ -20,6 +20,7 @@ package cadvisor
 
 import (
 	"testing"
+	"time"
 
 	cadvisorapiv2 "github.com/google/cadvisor/info/v2"
 	"k8s.io/klog/v2"
@@ -43,6 +44,31 @@ func TestNodeStats(t *testing.T) {
 	limit, memory := root.Spec.Memory.Limit, root.Stats[0].Memory
 	if memory.RSS == 0 || memory.RSS > memory.WorkingSet || memory.WorkingSet > memory.Usage || memory.Usage >= limit {
 		t.Errorf("implausible memory stats: limit %d, usage %d, working set %d, RSS %d", limit, memory.Usage, memory.WorkingSet, memory.RSS)
+	}
+
+	if !root.Spec.HasCpu || root.Stats[0].Cpu == nil {
+		t.Fatalf("no CPU stats: %+v", root)
+	}
+	// Keep one CPU busy: the usage has to grow by about that.
+	before := root.Stats[0]
+	for time.Since(before.Timestamp) < 6*time.Second {
+	}
+	infos, err = c.ContainerInfoV2("/", cadvisorapiv2.RequestOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := infos["/"].Stats[0]
+	elapsed := after.Timestamp.Sub(before.Timestamp)
+	mi, err := c.MachineInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	used, capacity := time.Duration(after.Cpu.Usage.Total-before.Cpu.Usage.Total), elapsed*time.Duration(mi.NumCores)
+	if used < elapsed/2 || used > capacity+capacity/10 {
+		t.Errorf("implausible CPU usage: %v in %v on %d CPUs", used, elapsed, mi.NumCores)
+	}
+	if after.CpuInst == nil || after.CpuInst.Usage.Total < 5e8 || after.CpuInst.Usage.Total > uint64(mi.NumCores)*11e8 {
+		t.Errorf("implausible CPU usage rate: %+v", after.CpuInst)
 	}
 
 	fs, err := c.RootFsInfo()

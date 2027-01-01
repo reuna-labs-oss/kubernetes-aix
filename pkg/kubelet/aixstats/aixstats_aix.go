@@ -113,6 +113,13 @@ func Memory() (MemoryUsage, error) {
 	return parseVmstatMemory(out)
 }
 
+// NewCPUMeter returns a CPUMeter that has taken its first reading.
+func NewCPUMeter() (*CPUMeter, error) {
+	m := &CPUMeter{read: cpuTicks}
+	_, err := m.Usage(time.Now())
+	return m, err
+}
+
 // VersionInfo returns the AIX kernel version and OS image. oslevel is best
 // effort; uname must succeed.
 func VersionInfo(logger klog.Logger) (*cadvisorapi.VersionInfo, error) {
