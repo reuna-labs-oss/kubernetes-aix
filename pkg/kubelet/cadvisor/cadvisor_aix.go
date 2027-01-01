@@ -21,6 +21,7 @@ package cadvisor
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	cadvisorapi "github.com/google/cadvisor/info/v1"
@@ -68,27 +69,40 @@ func (cu *cadvisorClient) Start() error {
 }
 
 // ContainerInfoV2 only knows the root container "/", which stands for the
-// node. It reports no CPU or memory usage yet, so the summary API returns a
-// node entry without those stats instead of failing. Other names are cgroup
-// paths, which do not exist on AIX.
+// node. Other names are cgroup paths, which do not exist on AIX.
 //
-// TODO(aix): report node CPU and memory usage (libperfstat or vmstat).
+// The eviction manager decides on memory pressure from its memory usage, so a
+// failure to read that is an error.
+//
+// TODO(aix): report node CPU usage and paging space (libperfstat).
 func (cu *cadvisorClient) ContainerInfoV2(name string, options cadvisorapiv2.RequestOptions) (map[string]cadvisorapiv2.ContainerInfo, error) {
 	if name != "/" {
 		return nil, fmt.Errorf("container %q: AIX has no cgroups; only the root container is available", name)
+	}
+	memory, err := aixstats.Memory()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read AIX memory usage: %w", err)
 	}
 	return map[string]cadvisorapiv2.ContainerInfo{
 		"/": {
 			Spec: cadvisorapiv2.ContainerSpec{
 				CreationTime: cu.bootTime,
 				HasCpu:       false,
-				HasMemory:    false,
+				HasMemory:    true,
 				HasNetwork:   false,
 				Memory: cadvisorapiv2.MemorySpec{
-					Limit: cu.machineInfo.MemoryCapacity,
+					Limit:     cu.machineInfo.MemoryCapacity,
+					SwapLimit: math.MaxUint64, // unknown
 				},
 			},
-			Stats: []*cadvisorapiv2.ContainerStats{{Timestamp: time.Now()}},
+			Stats: []*cadvisorapiv2.ContainerStats{{
+				Timestamp: time.Now(),
+				Memory: &cadvisorapi.MemoryStats{
+					Usage:      memory.Used,
+					WorkingSet: memory.WorkingSet,
+					RSS:        memory.Computational,
+				},
+			}},
 		},
 	}, nil
 }
