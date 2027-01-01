@@ -19,8 +19,14 @@ limitations under the License.
 package kuberuntime
 
 import (
+	"time"
+
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	utilfeature "k8s.io/apiserver/pkg/util/feature"
+	resourcehelper "k8s.io/component-helpers/resource"
 	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
+	kubefeatures "k8s.io/kubernetes/pkg/features"
 	"k8s.io/kubernetes/pkg/kubelet/cm"
 	kubecontainer "k8s.io/kubernetes/pkg/kubelet/container"
 	"k8s.io/kubernetes/pkg/kubelet/types"
@@ -36,22 +42,119 @@ import (
 // runtime refuses what it cannot honour (added capabilities on an
 // unprivileged container, privilege its handler does not grant), and ignores
 // the Linux-only mechanisms (seccomp, AppArmor, SELinux, namespaces, masked
-// paths). Resources are not sent: there are no cgroups on AIX.
+// paths).
+//
+// AIX has no cgroups, but the runtime can limit the CPU and memory of a WPAR.
+// The limits are sent in the Linux fields too; a runtime handler that cannot
+// enforce a limit refuses the container.
 func (m *kubeGenericRuntimeManager) applyPlatformSpecificContainerConfig(config *runtimeapi.ContainerConfig, container *v1.Container, pod *v1.Pod, uid *int64, username string, nsTarget *kubecontainer.ContainerID) error {
 	sc, err := m.determineEffectiveSecurityContext(pod, container, uid, username)
 	if err != nil {
 		return err
 	}
-	config.Linux = &runtimeapi.LinuxContainerConfig{SecurityContext: sc}
+	config.Linux = &runtimeapi.LinuxContainerConfig{
+		Resources:       m.calculateAIXContainerResources(pod, container),
+		SecurityContext: sc,
+	}
 	return nil
 }
 
-// generateContainerResources generates platform specific container resources config for runtime
+const (
+	// The meaning of CPU shares, quota and period in the CRI, which is that of
+	// Linux. See helpers_linux.go in this package and in package cm.
+	aixSharesPerCPU   = 1024
+	aixMinShares      = 2
+	aixMaxShares      = 262144
+	aixCPUQuotaPeriod = 100 * time.Millisecond
+	aixMinCPUQuota    = 1000 // microseconds
+)
+
+// calculateAIXContainerResources returns the resources of a container. As on
+// Linux, a container without a limit of its own gets the limit of its pod.
+// There is no OOM score, swap limit or huge page limit on AIX.
+func (m *kubeGenericRuntimeManager) calculateAIXContainerResources(pod *v1.Pod, container *v1.Container) *runtimeapi.LinuxContainerResources {
+	requests, limits := container.Resources.Requests, container.Resources.Limits
+	cpuLimit, memoryLimit := limits.Cpu(), limits.Memory()
+	if utilfeature.DefaultFeatureGate.Enabled(kubefeatures.PodLevelResources) && resourcehelper.IsPodLevelResourcesSet(pod) {
+		if cpuLimit.IsZero() {
+			cpuLimit = pod.Spec.Resources.Limits.Cpu()
+		}
+		if memoryLimit.IsZero() {
+			memoryLimit = pod.Spec.Resources.Limits.Memory()
+		}
+	}
+	// Like the API server, let the request default to the limit.
+	cpuRequest := cpuLimit
+	if request, ok := requests[v1.ResourceCPU]; ok {
+		cpuRequest = &request
+	}
+	return m.calculateAIXResources(cpuRequest, cpuLimit, memoryLimit)
+}
+
+// calculateAIXResources converts a CPU request and limits to CRI resources. A
+// zero limit means no limit: the runtime gets no quota or memory limit then.
+func (m *kubeGenericRuntimeManager) calculateAIXResources(cpuRequest, cpuLimit, memoryLimit *resource.Quantity) *runtimeapi.LinuxContainerResources {
+	shares := cpuRequest.MilliValue() * aixSharesPerCPU / 1000
+	resources := &runtimeapi.LinuxContainerResources{
+		CpuShares:          min(max(shares, aixMinShares), aixMaxShares),
+		MemoryLimitInBytes: memoryLimit.Value(),
+	}
+	if m.cpuCFSQuota {
+		period := aixCPUQuotaPeriod
+		if utilfeature.DefaultFeatureGate.Enabled(kubefeatures.CPUCFSQuotaPeriod) {
+			period = m.cpuCFSQuotaPeriod.Duration
+		}
+		resources.CpuPeriod = period.Microseconds()
+		if !cpuLimit.IsZero() {
+			resources.CpuQuota = max(cpuLimit.MilliValue()*resources.CpuPeriod/1000, aixMinCPUQuota)
+		}
+	}
+	return resources
+}
+
+// applySandboxResources tells the runtime the resources of the whole pod.
+func (m *kubeGenericRuntimeManager) applySandboxResources(pod *v1.Pod, config *runtimeapi.PodSandboxConfig) error {
+	if config.Linux == nil {
+		return nil
+	}
+	opts := resourcehelper.PodResourcesOptions{
+		ExcludeOverhead:       true,
+		SkipPodLevelResources: !utilfeature.DefaultFeatureGate.Enabled(kubefeatures.PodLevelResources),
+	}
+	requests, limits := resourcehelper.PodRequests(pod, opts), resourcehelper.PodLimits(pod, opts)
+	// PodLimits adds up the limits that there are. The pod as a whole only has a
+	// limit if it is set for the pod or for each of its containers.
+	limit := func(name v1.ResourceName) *resource.Quantity {
+		quantity := limits[name]
+		if !opts.SkipPodLevelResources && pod.Spec.Resources != nil && !pod.Spec.Resources.Limits.Name(name, resource.DecimalSI).IsZero() {
+			return &quantity
+		}
+		for _, containers := range [][]v1.Container{pod.Spec.InitContainers, pod.Spec.Containers} {
+			for i := range containers {
+				if containers[i].Resources.Limits.Name(name, resource.DecimalSI).IsZero() {
+					return &resource.Quantity{}
+				}
+			}
+		}
+		return &quantity
+	}
+	config.Linux.Resources = m.calculateAIXResources(requests.Cpu(), limit(v1.ResourceCPU), limit(v1.ResourceMemory))
+	config.Linux.Overhead = &runtimeapi.LinuxContainerResources{}
+	if overhead := pod.Spec.Overhead; overhead != nil {
+		config.Linux.Overhead = m.calculateAIXResources(overhead.Cpu(), overhead.Cpu(), overhead.Memory())
+	}
+	return nil
+}
+
+// generateContainerResources would generate the resources for an update of a
+// running container. It returns nil, which makes the update fail: see
+// IsInPlacePodVerticalScalingAllowed.
 func (m *kubeGenericRuntimeManager) generateContainerResources(pod *v1.Pod, container *v1.Container) *runtimeapi.ContainerResources {
 	return nil
 }
 
-// generateUpdatePodSandboxResourcesRequest generates platform specific podsandox resources config for runtime
+// generateUpdatePodSandboxResourcesRequest returns nil, which makes the update
+// fail, like generateContainerResources.
 func (m *kubeGenericRuntimeManager) generateUpdatePodSandboxResourcesRequest(sandboxID string, pod *v1.Pod, podResources *cm.ResourceConfig) *runtimeapi.UpdatePodSandboxResourcesRequest {
 	return nil
 }
