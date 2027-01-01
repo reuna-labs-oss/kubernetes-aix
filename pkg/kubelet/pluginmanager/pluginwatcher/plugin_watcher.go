@@ -33,7 +33,7 @@ import (
 type Watcher struct {
 	path                string
 	fs                  utilfs.Filesystem
-	fsWatcher           *fsnotify.Watcher
+	fsWatcher           *dirWatcher
 	desiredStateOfWorld cache.DesiredStateOfWorld
 }
 
@@ -56,7 +56,7 @@ func (w *Watcher) Start(stopCh <-chan struct{}) error {
 		return err
 	}
 
-	fsWatcher, err := fsnotify.NewWatcher()
+	fsWatcher, err := newDirWatcher()
 	if err != nil {
 		return fmt.Errorf("failed to start plugin fsWatcher, err: %v", err)
 	}
@@ -67,10 +67,10 @@ func (w *Watcher) Start(stopCh <-chan struct{}) error {
 		klog.ErrorS(err, "Failed to traverse plugin socket path", "path", w.path)
 	}
 
-	go func(fsWatcher *fsnotify.Watcher) {
+	go func(fsWatcher *dirWatcher) {
 		for {
 			select {
-			case event := <-fsWatcher.Events:
+			case event := <-fsWatcher.events:
 				//TODO: Handle errors by taking corrective measures
 				if event.Has(fsnotify.Create) {
 					err := w.handleCreateEvent(event)
@@ -81,13 +81,13 @@ func (w *Watcher) Start(stopCh <-chan struct{}) error {
 					w.handleDeleteEvent(event)
 				}
 				continue
-			case err := <-fsWatcher.Errors:
+			case err := <-fsWatcher.errors:
 				if err != nil {
 					klog.ErrorS(err, "FsWatcher received error")
 				}
 				continue
 			case <-stopCh:
-				w.fsWatcher.Close()
+				w.fsWatcher.close()
 				return
 			}
 		}
@@ -110,7 +110,7 @@ func (w *Watcher) init() error {
 // Ignore all errors except root dir not being walkable
 func (w *Watcher) traversePluginDir(dir string) error {
 	// watch the new dir
-	err := w.fsWatcher.Add(dir)
+	err := w.fsWatcher.add(dir)
 	if err != nil {
 		return fmt.Errorf("failed to watch %s, err: %v", w.path, err)
 	}
@@ -132,7 +132,7 @@ func (w *Watcher) traversePluginDir(dir string) error {
 
 		mode := info.Mode()
 		if mode.IsDir() {
-			if err := w.fsWatcher.Add(path); err != nil {
+			if err := w.fsWatcher.add(path); err != nil {
 				return fmt.Errorf("failed to watch %s, err: %v", path, err)
 			}
 		} else if isSocket, _ := util.IsUnixDomainSocket(path); isSocket {

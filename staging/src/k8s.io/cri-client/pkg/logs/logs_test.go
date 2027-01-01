@@ -33,6 +33,7 @@ import (
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	utiltesting "k8s.io/client-go/util/testing"
 	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
 	apitesting "k8s.io/cri-api/pkg/apis/testing"
@@ -213,6 +214,9 @@ func TestReadLogs(t *testing.T) {
 }
 
 func TestReadRotatedLog(t *testing.T) {
+	if pollLogs {
+		t.Skip("expects every line at once, see TestReadLogsPolling")
+	}
 	tmpDir := t.TempDir()
 	file, err := os.CreateTemp(tmpDir, "logfile")
 	if err != nil {
@@ -297,6 +301,71 @@ func TestReadRotatedLog(t *testing.T) {
 
 	assert.Equal(t, expectedStdout, stdoutBuf.String())
 	assert.Equal(t, expectedStderr, stderrBuf.String())
+}
+
+// TestReadLogsPolling follows a log as on aix, where there is no fsnotify.
+func TestReadLogsPolling(t *testing.T) {
+	oldPollLogs, oldPeriod := pollLogs, logPollPeriod
+	defer func() { pollLogs, logPollPeriod = oldPollLogs, oldPeriod }()
+	pollLogs, logPollPeriod = true, 100*time.Millisecond
+
+	containerID := "fake-container-id"
+	fakeRuntimeService := &apitesting.FakeRuntimeService{
+		Containers: map[string]*apitesting.FakeContainer{
+			containerID: {
+				ContainerStatus: runtimeapi.ContainerStatus{
+					State: runtimeapi.ContainerState_CONTAINER_RUNNING,
+				},
+			},
+		},
+	}
+	path := filepath.Join(t.TempDir(), "0.log")
+	file, err := os.Create(path)
+	require.NoError(t, err)
+	write := func(text string) {
+		_, err := file.WriteString(text)
+		require.NoError(t, err)
+	}
+	line := func(n int) string {
+		return fmt.Sprintf("%s stdout F line%d\n", time.Now().Format(RFC3339NanoLenient), n)
+	}
+	write(line(0))
+
+	stdout := &bytes.Buffer{}
+	done := make(chan error, 1)
+	go func() {
+		opts := NewLogOptions(&v1.PodLogOptions{Follow: true}, time.Now())
+		done <- ReadLogs(context.Background(), nil, path, containerID, opts, fakeRuntimeService, stdout, io.Discard)
+	}()
+	time.Sleep(50 * time.Millisecond) // ReadLogs now waits for more
+
+	// An incomplete line is not shown before its end is there.
+	incomplete := line(1)
+	write(incomplete[:len(incomplete)-3])
+	time.Sleep(150 * time.Millisecond)
+	write(incomplete[len(incomplete)-3:])
+
+	// Rotate between two looks: what was written just before must not be lost.
+	write(line(2))
+	require.NoError(t, file.Close())
+	require.NoError(t, os.Rename(path, path+".old"))
+	file, err = os.Create(path)
+	require.NoError(t, err)
+	write(line(3))
+	require.NoError(t, file.Close())
+
+	// The same when the container ends.
+	fakeRuntimeService.Lock()
+	fakeRuntimeService.Containers[containerID].State = runtimeapi.ContainerState_CONTAINER_EXITED
+	fakeRuntimeService.Unlock()
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(wait.ForeverTestTimeout):
+		t.Fatal("ReadLogs did not end with the container")
+	}
+	assert.Equal(t, "line0\nline1\nline2\nline3\n", stdout.String())
 }
 
 func TestParseLog(t *testing.T) {
