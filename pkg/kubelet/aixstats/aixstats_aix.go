@@ -104,6 +104,15 @@ func MachineInfo(logger klog.Logger) (*cadvisorapi.MachineInfo, error) {
 	}, nil
 }
 
+// Memory returns the memory use of the node.
+func Memory() (MemoryUsage, error) {
+	out, err := run("/usr/bin/vmstat", nil, "-v")
+	if err != nil {
+		return MemoryUsage{}, err
+	}
+	return parseVmstatMemory(out)
+}
+
 // VersionInfo returns the AIX kernel version and OS image. oslevel is best
 // effort; uname must succeed.
 func VersionInfo(logger klog.Logger) (*cadvisorapi.VersionInfo, error) {
